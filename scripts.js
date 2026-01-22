@@ -1,0 +1,306 @@
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// Track keys for keyboard movement + rotation.
+const keys = new Set();
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+let audioContext;
+let audioUnlocked = false;
+
+// Game state for paddle, ball, and score.
+const state = {
+  score: 0,
+  missed: 0,
+  paddle: {
+    width: 18,
+    height: 120,
+    x: 70,
+    y: canvas.height / 2,
+    angle: 0,
+    angleLimit: Math.PI / 4,
+  },
+  ball: null,
+};
+
+// Mouse state for direct paddle positioning.
+const mouse = {
+  active: false,
+  x: 0,
+  y: 0,
+};
+
+// Court boundaries (left side open for misses).
+const boundaries = {
+  top: 12,
+  bottom: canvas.height - 12,
+  right: canvas.width - 12,
+  leftOpen: 0,
+};
+
+// Goal is the opening centered on the right wall.
+const goal = {
+  width: 80,
+  height: 140,
+  x: canvas.width - 12,
+  y: canvas.height / 2,
+};
+
+// Spawn a new ball with a slight angle toward the left.
+function resetBall() {
+  const angle = Math.random() * 0.6 - 0.3;
+  const speed = 3 + Math.random() * 4;
+  state.ball = {
+    radius: 10,
+    x: canvas.width - 60,
+    y: canvas.height / 2 + (Math.random() * 140 - 70),
+    vx: -Math.cos(angle) * speed,
+    vy: Math.sin(angle) * speed,
+    delay: 60,
+  };
+}
+
+// Draw court lines and the right-side goal opening.
+function drawCourt() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,255,255,0.5)";
+  ctx.lineWidth = 2;
+  ctx.setLineDash([10, 10]);
+  ctx.beginPath();
+  ctx.moveTo(canvas.width / 2, 0);
+  ctx.lineTo(canvas.width / 2, canvas.height);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+  ctx.lineWidth = 3;
+  ctx.setLineDash([]);
+  const goalTop = goal.y - goal.height / 2;
+  const goalBottom = goal.y + goal.height / 2;
+  ctx.beginPath();
+  ctx.moveTo(goal.x, goalTop);
+  ctx.lineTo(goal.x, goalBottom);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Draw paddle centered at paddle.x/y with rotation.
+function drawPaddle() {
+  const paddle = state.paddle;
+  ctx.save();
+  ctx.translate(paddle.x, paddle.y);
+  ctx.rotate(paddle.angle);
+  ctx.fillStyle = "#f1f1f1";
+  ctx.fillRect(-paddle.width / 2, -paddle.height / 2, paddle.width, paddle.height);
+  ctx.restore();
+}
+
+// Draw the ball (ball.x/y is its center).
+function drawBall() {
+  const ball = state.ball;
+  ctx.save();
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+// Draw score readout.
+function drawHud() {
+  ctx.save();
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  ctx.font = "18px 'Space Grotesk', sans-serif";
+  ctx.fillText(`Score: ${state.score}`, 20, 30);
+  ctx.fillText(`Missed: ${state.missed}`, 20, 52);
+  ctx.restore();
+}
+
+// Move paddle from keyboard or mouse, clamp within allowed area.
+function updatePaddle() {
+  const paddle = state.paddle;
+  const speed = 4;
+  const rotationSpeed = 0.03;
+  let dx = 0;
+  let dy = 0;
+
+  if (keys.has("ArrowUp") || keys.has("KeyW")) dy -= speed;
+  if (keys.has("ArrowDown") || keys.has("KeyS")) dy += speed;
+  if (keys.has("ArrowLeft") || keys.has("KeyA")) dx -= speed;
+  if (keys.has("ArrowRight") || keys.has("KeyD")) dx += speed * 0.5;
+
+  if (keys.has("KeyQ")) paddle.angle -= rotationSpeed;
+  if (keys.has("KeyE")) paddle.angle += rotationSpeed;
+
+  paddle.angle = clamp(paddle.angle, -paddle.angleLimit, paddle.angleLimit);
+  if (mouse.active) {
+    paddle.x = clamp(mouse.x, 40, canvas.width / 2 - 40);
+    paddle.y = clamp(mouse.y, 40, canvas.height - 40);
+  } else {
+    paddle.x = clamp(paddle.x + dx, 40, canvas.width / 2 - 40);
+    paddle.y = clamp(paddle.y + dy, 40, canvas.height - 40);
+  }
+}
+
+// Reflect the ball off the rotated paddle using local space collision.
+function reflectBallOnPaddle() {
+  const paddle = state.paddle;
+  const ball = state.ball;
+
+  const cosA = Math.cos(-paddle.angle);
+  const sinA = Math.sin(-paddle.angle);
+  const relX = ball.x - paddle.x;
+  const relY = ball.y - paddle.y;
+  const localX = relX * cosA - relY * sinA;
+  const localY = relX * sinA + relY * cosA;
+
+  const halfW = paddle.width / 2;
+  const halfH = paddle.height / 2;
+  const closestX = clamp(localX, -halfW, halfW);
+  const closestY = clamp(localY, -halfH, halfH);
+  const dx = localX - closestX;
+  const dy = localY - closestY;
+  const distSq = dx * dx + dy * dy;
+
+  if (distSq > ball.radius * ball.radius) return;
+
+  playSound(240, 0.08);
+
+  const normalX = dx === 0 && dy === 0 ? 1 : dx / Math.sqrt(distSq);
+  const normalY = dx === 0 && dy === 0 ? 0 : dy / Math.sqrt(distSq);
+
+  const worldNX = normalX * cosA + normalY * sinA;
+  const worldNY = -normalX * sinA + normalY * cosA;
+
+  const dot = ball.vx * worldNX + ball.vy * worldNY;
+  ball.vx -= 2 * dot * worldNX;
+  ball.vy -= 2 * dot * worldNY;
+
+  const maxSpeed = 7;
+  const speed = Math.hypot(ball.vx, ball.vy);
+  const target = clamp(speed + 0.4, 3, maxSpeed);
+  const scale = target / speed;
+  ball.vx *= scale;
+  ball.vy *= scale;
+
+  ball.x += worldNX * (ball.radius + 2);
+  ball.y += worldNY * (ball.radius + 2);
+}
+
+// Create or resume audio context after user interaction.
+function ensureAudio() {
+  if (!audioContext) {
+    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (audioContext.state === "suspended") {
+    audioContext.resume();
+  }
+  audioUnlocked = true;
+}
+
+// Play a short tone for collisions/score/miss.
+function playSound(freq, duration) {
+  if (!audioUnlocked) return;
+  const oscillator = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+  oscillator.frequency.value = freq;
+  oscillator.type = "sine";
+  gain.gain.value = 0.08;
+  oscillator.connect(gain);
+  gain.connect(audioContext.destination);
+  oscillator.start();
+  oscillator.stop(audioContext.currentTime + duration);
+}
+
+// Update ball motion, handle walls, goal, miss, and paddle collision.
+function updateBall() {
+  const ball = state.ball;
+  if (ball.delay > 0) {
+    ball.delay -= 1;
+    return;
+  }
+
+  // Sub-step movement to avoid tunneling through the paddle.
+  const speed = Math.hypot(ball.vx, ball.vy);
+  const steps = Math.max(1, Math.ceil(speed / 4));
+
+  for (let i = 0; i < steps; i += 1) {
+    const stepX = ball.vx / steps;
+    const stepY = ball.vy / steps;
+    ball.x += stepX;
+    ball.y += stepY;
+
+    if (ball.y - ball.radius <= boundaries.top) {
+      ball.y = boundaries.top + ball.radius;
+      ball.vy *= -1;
+    }
+    if (ball.y + ball.radius >= boundaries.bottom) {
+      ball.y = boundaries.bottom - ball.radius;
+      ball.vy *= -1;
+    }
+
+    if (ball.x + ball.radius >= boundaries.right) {
+      const goalTop = goal.y - goal.height / 2;
+      const goalBottom = goal.y + goal.height / 2;
+      if (ball.y >= goalTop && ball.y <= goalBottom) {
+        // Ball entered goal opening.
+        state.score += 1;
+        playSound(520, 0.12);
+        resetBall();
+        return;
+      }
+      // Right wall bounce outside the goal opening.
+      ball.x = boundaries.right - ball.radius;
+      ball.vx *= -1;
+    }
+
+    if (ball.x + ball.radius < boundaries.leftOpen) {
+      // Ball escaped the left side.
+      state.missed += 1;
+      playSound(140, 0.15);
+      resetBall();
+      return;
+    }
+
+    reflectBallOnPaddle();
+  }
+}
+
+// Main animation loop.
+function loop() {
+  updatePaddle();
+  updateBall();
+  drawCourt();
+  drawPaddle();
+  drawBall();
+  drawHud();
+  requestAnimationFrame(loop);
+}
+
+// Keyboard controls.
+document.addEventListener("keydown", (event) => {
+  ensureAudio();
+  keys.add(event.code);
+});
+document.addEventListener("mousedown", ensureAudio);
+document.addEventListener("keyup", (event) => {
+  keys.delete(event.code);
+});
+
+// Mouse controls.
+canvas.addEventListener("mousemove", (event) => {
+  const rect = canvas.getBoundingClientRect();
+  mouse.x = ((event.clientX - rect.left) / rect.width) * canvas.width;
+  mouse.y = ((event.clientY - rect.top) / rect.height) * canvas.height;
+  mouse.active = true;
+});
+
+canvas.addEventListener("mouseleave", () => {
+  mouse.active = false;
+});
+
+// Kick off the game.
+resetBall();
+loop();
