@@ -8,17 +8,25 @@ const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 let audioContext;
 let audioUnlocked = false;
 
-// Game state for paddle, ball, and score.
+// Game state for paddles, ball, and score.
 const state = {
-  score: 0,
-  missed: 0,
-  paddle: {
+  playerScore: 0,
+  comScore: 0,
+  lastScorer: "player",
+  player: {
     width: 18,
     height: 120,
     x: 70,
     y: canvas.height / 2,
     angle: 0,
     angleLimit: Math.PI / 4,
+  },
+  computer: {
+    width: 18,
+    height: 120,
+    x: canvas.width - 70,
+    y: canvas.height / 2,
+    angle: 0,
   },
   ball: null,
 };
@@ -30,37 +38,33 @@ const mouse = {
   y: 0,
 };
 
-// Court boundaries (left side open for misses).
+// Court boundaries (both sides open for misses).
 const boundaries = {
   top: 12,
   bottom: canvas.height - 12,
-  right: canvas.width - 12,
+  rightOpen: canvas.width,
   leftOpen: 0,
-};
-
-// Goal is the opening centered on the right wall.
-const goal = {
-  width: 80,
-  height: 140,
-  x: canvas.width - 12,
-  y: canvas.height / 2,
 };
 
 // Spawn a new ball with a slight angle toward the left.
 function resetBall() {
-  const angle = Math.random() * 0.6 - 0.3;
-  const speed = 3 + Math.random() * 4;
+  const serveOwner = state.lastScorer === "computer" ? "computer" : "player";
+  const paddle = serveOwner === "computer" ? state.computer : state.player;
+  const dir = serveOwner === "player" ? 1 : -1;
+  const offset = paddle.width / 2 + 16;
   state.ball = {
     radius: 10,
-    x: canvas.width - 60,
-    y: canvas.height / 2 + (Math.random() * 140 - 70),
-    vx: -Math.cos(angle) * speed,
-    vy: Math.sin(angle) * speed,
-    delay: 60,
+    x: paddle.x + dir * offset,
+    y: clamp(paddle.y, 40, canvas.height - 40),
+    vx: 0,
+    vy: 0,
+    serveOwner,
+    serveTimer: serveOwner === "computer" ? 30 : 0,
+    delay: 0,
   };
 }
 
-// Draw court lines and the right-side goal opening.
+// Draw court lines.
 function drawCourt() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.save();
@@ -72,27 +76,14 @@ function drawCourt() {
   ctx.lineTo(canvas.width / 2, canvas.height);
   ctx.stroke();
   ctx.restore();
-
-  ctx.save();
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
-  ctx.lineWidth = 3;
-  ctx.setLineDash([]);
-  const goalTop = goal.y - goal.height / 2;
-  const goalBottom = goal.y + goal.height / 2;
-  ctx.beginPath();
-  ctx.moveTo(goal.x, goalTop);
-  ctx.lineTo(goal.x, goalBottom);
-  ctx.stroke();
-  ctx.restore();
 }
 
 // Draw paddle centered at paddle.x/y with rotation.
-function drawPaddle() {
-  const paddle = state.paddle;
+function drawPaddle(paddle, color) {
   ctx.save();
   ctx.translate(paddle.x, paddle.y);
   ctx.rotate(paddle.angle);
-  ctx.fillStyle = "#f1f1f1";
+  ctx.fillStyle = color;
   ctx.fillRect(-paddle.width / 2, -paddle.height / 2, paddle.width, paddle.height);
   ctx.restore();
 }
@@ -113,14 +104,14 @@ function drawHud() {
   ctx.save();
   ctx.fillStyle = "rgba(255,255,255,0.9)";
   ctx.font = "18px 'Space Grotesk', sans-serif";
-  ctx.fillText(`Score: ${state.score}`, 20, 30);
-  ctx.fillText(`Missed: ${state.missed}`, 20, 52);
+  ctx.fillText(`Player: ${state.playerScore}`, 20, 30);
+  ctx.fillText(`COM: ${state.comScore}`, 20, 52);
   ctx.restore();
 }
 
 // Move paddle from keyboard or mouse, clamp within allowed area.
-function updatePaddle() {
-  const paddle = state.paddle;
+function updatePlayer() {
+  const paddle = state.player;
   const speed = 4;
   const rotationSpeed = 0.03;
   let dx = 0;
@@ -144,9 +135,19 @@ function updatePaddle() {
   }
 }
 
+// Simple AI to track the ball with smoothing.
+function updateComputer() {
+  const paddle = state.computer;
+  const targetY = state.ball.y;
+  const speed = 3.4;
+  const maxStep = clamp(targetY - paddle.y, -speed, speed);
+  paddle.y = clamp(paddle.y + maxStep, 40, canvas.height - 40);
+  paddle.x = clamp(paddle.x, canvas.width / 2 + 40, canvas.width - 40);
+  paddle.angle = 0;
+}
+
 // Reflect the ball off the rotated paddle using local space collision.
-function reflectBallOnPaddle() {
-  const paddle = state.paddle;
+function reflectBallOnPaddle(paddle, owner) {
   const ball = state.ball;
 
   const cosA = Math.cos(-paddle.angle);
@@ -167,6 +168,17 @@ function reflectBallOnPaddle() {
   if (distSq > ball.radius * ball.radius) return;
 
   playSound(240, 0.08);
+
+  const currentSpeed = Math.hypot(ball.vx, ball.vy);
+  if (currentSpeed === 0) {
+    const serveAngle = Math.random() * 0.5 - 0.25;
+    const serveSpeed = 4.5;
+    const dir = owner === "player" ? 1 : -1;
+    ball.vx = Math.cos(serveAngle) * serveSpeed * dir;
+    ball.vy = Math.sin(serveAngle) * serveSpeed;
+    ball.x += dir * (ball.radius + 2);
+    return;
+  }
 
   const normalX = dx === 0 && dy === 0 ? 1 : dx / Math.sqrt(distSq);
   const normalY = dx === 0 && dy === 0 ? 0 : dy / Math.sqrt(distSq);
@@ -222,6 +234,17 @@ function updateBall() {
     return;
   }
 
+  if (ball.vx === 0 && ball.vy === 0 && ball.serveOwner === "computer") {
+    ball.serveTimer -= 1;
+    if (ball.serveTimer <= 0) {
+      const serveAngle = Math.random() * 0.5 - 0.25;
+      const serveSpeed = 4.5;
+      ball.vx = Math.cos(serveAngle) * serveSpeed * -1;
+      ball.vy = Math.sin(serveAngle) * serveSpeed;
+      playSound(240, 0.08);
+    }
+  }
+
   // Sub-step movement to avoid tunneling through the paddle.
   const speed = Math.hypot(ball.vx, ball.vy);
   const steps = Math.max(1, Math.ceil(speed / 4));
@@ -241,39 +264,37 @@ function updateBall() {
       ball.vy *= -1;
     }
 
-    if (ball.x + ball.radius >= boundaries.right) {
-      const goalTop = goal.y - goal.height / 2;
-      const goalBottom = goal.y + goal.height / 2;
-      if (ball.y >= goalTop && ball.y <= goalBottom) {
-        // Ball entered goal opening.
-        state.score += 1;
-        playSound(520, 0.12);
-        resetBall();
-        return;
-      }
-      // Right wall bounce outside the goal opening.
-      ball.x = boundaries.right - ball.radius;
-      ball.vx *= -1;
+    if (ball.x - ball.radius > boundaries.rightOpen) {
+      // Ball escaped the right side (player scores).
+      state.playerScore += 1;
+      state.lastScorer = "player";
+      playSound(520, 0.12);
+      resetBall();
+      return;
     }
 
     if (ball.x + ball.radius < boundaries.leftOpen) {
-      // Ball escaped the left side.
-      state.missed += 1;
+      // Ball escaped the left side (computer scores).
+      state.comScore += 1;
+      state.lastScorer = "computer";
       playSound(140, 0.15);
       resetBall();
       return;
     }
 
-    reflectBallOnPaddle();
+    reflectBallOnPaddle(state.player, "player");
+    reflectBallOnPaddle(state.computer, "computer");
   }
 }
 
 // Main animation loop.
 function loop() {
-  updatePaddle();
+  updatePlayer();
+  updateComputer();
   updateBall();
   drawCourt();
-  drawPaddle();
+  drawPaddle(state.player, "#f1f1f1");
+  drawPaddle(state.computer, "#9de8ff");
   drawBall();
   drawHud();
   requestAnimationFrame(loop);
