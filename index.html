@@ -8,8 +8,35 @@
   </head>
   <body>
     <main class="page">
-      <h1 class="title">Tennis</h1>
-      <canvas id="gameCanvas" width="800" height="500" aria-label="Tennis game canvas"></canvas>
+      <section class="intro" id="introScreen">
+        <h1 class="title">Tennis</h1>
+        <p class="subtitle">Classic rally, modern control. Tune the court, then jump in.</p>
+        <div class="settings-card" aria-label="Game settings">
+          <h2 class="settings-title">Play &amp; Setting</h2>
+          <div class="settings-grid">
+            <label class="setting">
+              <span>Table</span>
+              <input type="color" id="tableColor" value="#07090b" />
+            </label>
+            <label class="setting">
+              <span>Ball</span>
+              <input type="color" id="ballColor" value="#ffffff" />
+            </label>
+            <label class="setting">
+              <span>Player Paddle</span>
+              <input type="color" id="playerPaddleColor" value="#f1f1f1" />
+            </label>
+            <label class="setting">
+              <span>Computer Paddle</span>
+              <input type="color" id="computerPaddleColor" value="#9de8ff" />
+            </label>
+          </div>
+        </div>
+        <button class="play-button" id="playButton" type="button">Play</button>
+      </section>
+      <section class="game" id="gameScreen" aria-hidden="true">
+        <canvas id="gameCanvas" width="800" height="500" aria-label="Tennis game canvas"></canvas>
+      </section>
     </main>
     <script src="scripts.js"></script>
   </body>
