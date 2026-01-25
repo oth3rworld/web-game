@@ -1,5 +1,12 @@
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
+const introScreen = document.getElementById("introScreen");
+const gameScreen = document.getElementById("gameScreen");
+const playButton = document.getElementById("playButton");
+const tableColorInput = document.getElementById("tableColor");
+const ballColorInput = document.getElementById("ballColor");
+const playerPaddleInput = document.getElementById("playerPaddleColor");
+const computerPaddleInput = document.getElementById("computerPaddleColor");
 
 // Track keys for keyboard movement + rotation.
 const keys = new Set();
@@ -13,6 +20,12 @@ const state = {
   playerScore: 0,
   comScore: 0,
   lastScorer: "player",
+  colors: {
+    table: "#07090b",
+    ball: "#ffffff",
+    playerPaddle: "#f1f1f1",
+    computerPaddle: "#9de8ff",
+  },
   player: {
     width: 18,
     height: 120,
@@ -68,6 +81,10 @@ function resetBall() {
 function drawCourt() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.save();
+  ctx.fillStyle = state.colors.table;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.restore();
+  ctx.save();
   ctx.strokeStyle = "rgba(255,255,255,0.5)";
   ctx.lineWidth = 2;
   ctx.setLineDash([10, 10]);
@@ -92,7 +109,7 @@ function drawPaddle(paddle, color) {
 function drawBall() {
   const ball = state.ball;
   ctx.save();
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = state.colors.ball;
   ctx.beginPath();
   ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
   ctx.fill();
@@ -293,8 +310,8 @@ function loop() {
   updateComputer();
   updateBall();
   drawCourt();
-  drawPaddle(state.player, "#f1f1f1");
-  drawPaddle(state.computer, "#9de8ff");
+  drawPaddle(state.player, state.colors.playerPaddle);
+  drawPaddle(state.computer, state.colors.computerPaddle);
   drawBall();
   drawHud();
   requestAnimationFrame(loop);
@@ -322,6 +339,53 @@ canvas.addEventListener("mouseleave", () => {
   mouse.active = false;
 });
 
-// Kick off the game.
-resetBall();
-loop();
+function syncDefaultColors() {
+  const rootStyles = getComputedStyle(document.documentElement);
+  const table = rootStyles.getPropertyValue("--canvas-bg").trim() || state.colors.table;
+  const border = rootStyles.getPropertyValue("--canvas-border").trim();
+  const text = rootStyles.getPropertyValue("--text").trim();
+
+  state.colors.table = table;
+  state.colors.ball = state.colors.ball || "#ffffff";
+  state.colors.playerPaddle = state.colors.playerPaddle || "#f1f1f1";
+  state.colors.computerPaddle = state.colors.computerPaddle || "#9de8ff";
+
+  tableColorInput.value = state.colors.table;
+  ballColorInput.value = state.colors.ball;
+  playerPaddleInput.value = state.colors.playerPaddle;
+  computerPaddleInput.value = state.colors.computerPaddle;
+
+  if (border) {
+    canvas.style.borderColor = border;
+  }
+  if (text) {
+    document.body.style.color = text;
+  }
+}
+
+function applySettings() {
+  state.colors.table = tableColorInput.value;
+  state.colors.ball = ballColorInput.value;
+  state.colors.playerPaddle = playerPaddleInput.value;
+  state.colors.computerPaddle = computerPaddleInput.value;
+  canvas.style.background = state.colors.table;
+}
+
+tableColorInput.addEventListener("input", applySettings);
+ballColorInput.addEventListener("input", applySettings);
+playerPaddleInput.addEventListener("input", applySettings);
+computerPaddleInput.addEventListener("input", applySettings);
+
+let gameStarted = false;
+playButton.addEventListener("click", () => {
+  if (gameStarted) return;
+  ensureAudio();
+  applySettings();
+  introScreen.style.display = "none";
+  gameScreen.setAttribute("aria-hidden", "false");
+  resetBall();
+  loop();
+  gameStarted = true;
+});
+
+syncDefaultColors();
