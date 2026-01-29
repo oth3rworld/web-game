@@ -40,6 +40,9 @@ const state = {
     x: canvas.width - 70,
     y: canvas.height / 2,
     angle: 0,
+    ai: {
+      targetY: canvas.height / 2,
+    },
   },
   ball: null,
 };
@@ -58,6 +61,27 @@ const boundaries = {
   rightOpen: canvas.width,
   leftOpen: 0,
 };
+
+const AI_DIFFICULTY = "medium";
+const AI_SETTINGS = {
+  easy: {
+    reactionSpeed: 0.08,
+    maxPaddleSpeed: 2.6,
+    lookaheadFrames: 0,
+  },
+  medium: {
+    reactionSpeed: 1,
+    maxPaddleSpeed: 3.4,
+    lookaheadFrames: 0,
+  },
+  hard: {
+    reactionSpeed: 1,
+    maxPaddleSpeed: 4.6,
+    lookaheadFrames: 12,
+  },
+};
+
+const currentAiSettings = AI_SETTINGS[AI_DIFFICULTY];
 
 // Spawn a new ball with a slight angle toward the left.
 function resetBall() {
@@ -155,9 +179,16 @@ function updatePlayer() {
 // Simple AI to track the ball with smoothing.
 function updateComputer() {
   const paddle = state.computer;
-  const targetY = state.ball.y;
-  const speed = 3.4;
-  const maxStep = clamp(targetY - paddle.y, -speed, speed);
+  const desiredY =
+    state.ball.y + state.ball.vy * currentAiSettings.lookaheadFrames;
+  const clampedDesiredY = clamp(desiredY, 40, canvas.height - 40);
+  const reactionDelta = clampedDesiredY - paddle.ai.targetY;
+  paddle.ai.targetY += reactionDelta * currentAiSettings.reactionSpeed;
+  const maxStep = clamp(
+    paddle.ai.targetY - paddle.y,
+    -currentAiSettings.maxPaddleSpeed,
+    currentAiSettings.maxPaddleSpeed
+  );
   paddle.y = clamp(paddle.y + maxStep, 40, canvas.height - 40);
   paddle.x = clamp(paddle.x, canvas.width / 2 + 40, canvas.width - 40);
   paddle.angle = 0;
